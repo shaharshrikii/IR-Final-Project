@@ -148,6 +148,7 @@ def search():
       return jsonify(res)
     # BEGIN SOLUTION
     tokenized_q = stemmed_tokenize(query)
+    if not tokenized_q: return jsonify(res)
     body_scores = calc_tfidf_cosine(tokenized_q, body_index_stemmed, body_norms_stemmed, N_stemmed)
     title_scores = calc_binary_field_scores(tokenized_q, title_index_stemmed)
     anchor_scores = calc_binary_field_scores(tokenized_q, anchor_index_stemmed)
@@ -216,7 +217,7 @@ def search_body():
       return jsonify(res)
     # BEGIN SOLUTION
     tokenized_q = tokenize(query)
-
+    if not tokenized_q: return jsonify(res)
     # sort and return tuples of the first 100
     scores = calc_tfidf_cosine(tokenized_q, body_index, body_norms, N)
     ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:100] #sort by score
