@@ -1,4 +1,35 @@
+import math
+from collections import Counter
 from flask import Flask, request, jsonify
+import pickle
+from pathlib import Path
+from tokenizer import tokenize
+from shared_index import FieldIndex
+from collections import defaultdict
+import os
+
+INDEX_ROOT = Path("indexes/demo") #need to change later
+
+#load indexes first:
+body_index = FieldIndex(str(INDEX_ROOT), "body")
+title_index = FieldIndex(str(INDEX_ROOT), "title")
+anchor_index = FieldIndex(str(INDEX_ROOT), "anchor")
+
+# load title dict and norms dict
+with open(INDEX_ROOT / "titles.pkl", "rb") as f:
+    titles = pickle.load(f)
+
+with open(INDEX_ROOT / "body_norms.pkl", "rb") as f:
+    body_norms = pickle.load(f)
+
+N = len(titles)
+
+# load pageRank and pageViews if exists:
+pagerank_path = INDEX_ROOT / "pagerank.pkl"
+pagerank = pickle.load(open(pagerank_path, "rb")) if pagerank_path.exists() else {}
+
+pageviews_path = INDEX_ROOT / "pageviews.pkl"
+pageviews = pickle.load(open(pageviews_path, "rb")) if pageviews_path.exists() else {}
 
 class MyFlaskApp(Flask):
     def run(self, host=None, port=None, debug=None, **options):
@@ -7,6 +38,7 @@ class MyFlaskApp(Flask):
 app = MyFlaskApp(__name__)
 app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
 
+#TODO:
 @app.route("/search")
 def search():
     ''' Returns up to a 100 of your best search results for the query. This is 
@@ -55,7 +87,48 @@ def search_body():
     if len(query) == 0:
       return jsonify(res)
     # BEGIN SOLUTION
+    tokenized_q = tokenize(query)
+    if len(tokenized_q) == 0:
+        return jsonify(res)
 
+    # calculate query norm & idf
+    q_tf = Counter(tokenized_q) #tf
+    q_idf = {}
+    q_weights = {}
+    q_norm_sq = 0.0
+    for term, tf in q_tf.items():
+        df = body_index.df.get(term,0) # 0 if not exist
+        if df == 0:
+            continue
+        idf = math.log10(N / df)
+        q_idf[term] = idf
+        w_q = tf * idf
+        q_weights[term] = w_q
+        q_norm_sq += w_q ** 2
+    query_norm = math.sqrt(q_norm_sq)
+    if query_norm == 0:
+        return jsonify(res)
+
+    # scalar:
+    dot_scores = defaultdict(float) # will contain the scalar of every document
+    for term, weight in q_weights.items():
+        tf = body_index.postings(term) # list of doc id and tf
+        idf = q_idf[term]
+        for doc_id, doc_tf in tf:
+            w_d = doc_tf * idf
+            dot_scores[doc_id] += w_d * weight # accumulating score of all terms in the query that match the document
+
+    # cosine similarity to each document
+    cosim_similarity = {}
+    for doc_id, doc_score in dot_scores.items():
+        doc_norm = body_norms.get(doc_id, 0)
+        if doc_norm == 0:
+            continue
+        cosim_similarity[doc_id] = doc_score / (doc_norm * query_norm)
+
+    # sort and return tuples of the first 100
+    ranked = sorted(cosim_similarity.items(), key=lambda x: x[1], reverse=True)[:100] #sort by score
+    res = [(str(doc_id), titles.get(doc_id, "")) for doc_id, _ in ranked]
     # END SOLUTION
     return jsonify(res)
 
